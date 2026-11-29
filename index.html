@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lord Cipher Portfolio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: short intro, then a grid of project cards with public link and rating */
+:root{--bg:#eef1f8;--card:#fff;--fg:#141a2e;--mute:#555e7a;--line:#d5dbea;--accent:#8a5300;--star:#b86e00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1224;--card:#161d36;--fg:#e8ebf7;--mute:#a0a9c8;--line:#2a3358;--accent:#ffb547;--star:#ffb547;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1224;--card:#161d36;--fg:#e8ebf7;--mute:#a0a9c8;--line:#2a3358;--accent:#ffb547;--star:#ffb547;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding-block:40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2{font-family:"Chakra Petch",sans-serif;line-height:1.2;margin:0}
+h1{font-size:clamp(2rem,8vw,3.2rem)}
+p{margin:0;color:var(--mute)}
+header{display:grid;gap:10px;margin-bottom:28px}
+#note{margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.tag{font-size:12px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.desc{flex:1}
+a{color:var(--accent);font-weight:600}
+.stars{display:flex}
+button{font:inherit;font-size:28px;background:none;border:0;padding:0 4px;color:var(--mute);cursor:pointer}
+button.on{color:var(--star)}
+button:disabled{cursor:default;opacity:.5}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}
+.avg{font-size:14px;font-variant-numeric:tabular-nums}
+.stars,.stars+.avg,#note{display:none}
+body{margin:0}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Lord Cipher</h1>
+<p>My projects in one place. Open one and try it.</p>
+</header>
+<p id="note" role="status">Loading ratings…</p>
+<div class="grid" id="grid"></div>
+</main>
+<script>
+// Edit this list to add your projects. "link" is the public part only (https://...). Leave "" if none.
+const PROJECTS=[
+{id:"blackcipher",name:"BLACKCIPHER MD BOT",tag:"WhatsApp bot",desc:"A WhatsApp bot with pairing codes generated through Telegram.",link:"https://veterinary-outside-interpretation-colin.trycloudflare.com"}];
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e};
+let rows=[],me=null,db=null,busy=false;
+const note=document.getElementById("note"),views={};
+for(const p of PROJECTS){
+ const a=el("article");
+ a.append(el("span","tag",p.tag),el("h2","",p.name),el("p","desc",p.desc));
+ if(p.link.startsWith("https://")){const l=el("a","","Open project");l.href=p.link;l.target="_blank";l.rel="noopener";a.append(l)}
+ else a.append(el("p","avg","Public link coming soon"));
+ const s=el("div","stars"),btns=[1,2,3,4,5].map(n=>{const b=el("button","","★");b.type="button";b.disabled=true;b.setAttribute("aria-label",`Rate ${p.name} ${n} out of 5`);b.onclick=()=>rate(p.id,n);s.append(b);return b});
+ const avg=el("p","avg");a.append(s,avg);document.getElementById("grid").append(a);views[p.id]={btns,avg};
+}
+const valid=v=>Number.isInteger(v)&&v>=1&&v<=5;
+const mine=()=>({...(rows.find(r=>r.id===me)?.scores||{})});
+function render(){
+ const own=mine();
+ for(const p of PROJECTS){
+  const v=rows.map(r=>r.scores[p.id]).filter(valid),w=views[p.id];
+  w.avg.textContent=v.length?`${(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1)} / 5 from ${v.length} rating${v.length>1?"s":""}`:"No ratings yet";
+  w.btns.forEach((b,i)=>{const on=i<(own[p.id]||0);b.classList.toggle("on",on);b.setAttribute("aria-pressed",own[p.id]===i+1);b.disabled=!me||busy});
+ }
+}
+async function rate(id,n){
+ if(busy)return;busy=true;const scores={...mine(),[id]:n};render();
+ try{await db.doc("ratings/"+me).set({scores});rows=rows.filter(r=>r.id!==me).concat({id:me,scores});note.textContent="Rating saved. Tap another star to change it."}
+ catch(e){note.textContent="Your rating was not saved. You may only have view access."}
+ busy=false;render();
+}
+(async()=>{
+ const off=()=>{note.textContent="Ratings are unavailable in this view."};
+ const timer=setTimeout(off,12000);
+ try{
+  db=await window.claude?.use("db");const user=await window.claude?.use("user");
+  if(!db){clearTimeout(timer);off();return}
+  const id=await user?.id();const ok=await user?.can("data.write");
+  db.collection("ratings").onSnapshot(snap=>{
+   clearTimeout(timer);
+   rows=snap.docs.map(d=>({id:d.id,scores:d.data()?.scores||{}}));
+   me=ok!==false&&id||null;note.textContent=me?"Tap a star to rate a project.":"You can see ratings here, but you cannot add one.";render();
+  },()=>{clearTimeout(timer);off()});
+ }catch(e){clearTimeout(timer);off()}
+})();
+</script>
+</body>
+</html>
