@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lord Cipher Portfolio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: short intro, then a grid of project cards with public link and rating */
+:root{--bg:#eef1f8;--card:#fff;--fg:#141a2e;--mute:#555e7a;--line:#d5dbea;--accent:#8a5300;--star:#b86e00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1224;--card:#161d36;--fg:#e8ebf7;--mute:#a0a9c8;--line:#2a3358;--accent:#ffb547;--star:#ffb547;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1224;--card:#161d36;--fg:#e8ebf7;--mute:#a0a9c8;--line:#2a3358;--accent:#ffb547;--star:#ffb547;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding-block:40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2{font-family:"Chakra Petch",sans-serif;line-height:1.2;margin:0}
+h1{font-size:clamp(2rem,8vw,3.2rem)}
+p{margin:0;color:var(--mute)}
+header{display:grid;gap:10px;margin-bottom:28px}
+#note{margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.tag{font-size:12px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.desc{flex:1}
+a{color:var(--accent);font-weight:600}
+.stars{display:flex}
+button{font:inherit;font-size:28px;background:none;border:0;padding:0 4px;color:var(--mute);cursor:pointer}
+button.on{color:var(--star)}
+button:disabled{cursor:default;opacity:.5}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}
+.avg{font-size:14px;font-variant-numeric:tabular-nums}
+body{margin:0}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Lord Cipher</h1>
+<p>My projects in one place. Open one, try it, and rate it from 1 to 5 stars.</p>
+</header>
+<p id="note" role="status">Loading ratings…</p>
+<div class="grid" id="grid"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Edit this list to add your projects. "link" is the public part only (https://...). Leave "" if none.
+const PROJECTS=[
+{id:"blackcipher",name:"BLACKCIPHER MD BOT",tag:"WhatsApp bot",desc:"A WhatsApp bot with pairing codes generated through Telegram.",link:"https://veterinary-outside-interpretation-colin.trycloudflare.com"}];
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e};
+const note=document.getElementById("note"),views={};
+let db=null,own={},stats={},busy=false;
+for(const p of PROJECTS){
+ const a=el("article");
+ a.append(el("span","tag",p.tag),el("h2","",p.name),el("p","desc",p.desc));
+ if(p.link.startsWith("https://")){const l=el("a","","Open project");l.href=p.link;l.target="_blank";l.rel="noopener";a.append(l)}
+ else a.append(el("p","avg","Public link coming soon"));
+ const s=el("div","stars"),btns=[1,2,3,4,5].map(n=>{const b=el("button","","★");b.type="button";b.disabled=true;b.setAttribute("aria-label",`Rate ${p.name} ${n} out of 5`);b.onclick=()=>rate(p.id,n);s.append(b);return b});
+ const avg=el("p","avg");a.append(s,avg);document.getElementById("grid").append(a);views[p.id]={btns,avg};
+}
+function render(){
+ for(const p of PROJECTS){
+  const w=views[p.id],t=stats[p.id];
+  w.avg.textContent=!stats.loaded?"":t?`${Number(t.average).toFixed(1)} / 5 from ${t.total} rating${Number(t.total)===1?"":"s"}`:"No ratings yet";
+  w.btns.forEach((b,i)=>{b.classList.toggle("on",i<(own[p.id]||0));b.setAttribute("aria-pressed",own[p.id]===i+1);b.disabled=!db||busy});
+ }
+}
+async function loadStats(){
+ const {data,error}=await db.rpc("rating_summary");
+ if(error)throw error;
+ stats={loaded:true};for(const r of data)stats[r.project_id]=r;
+}
+async function rate(id,n){
+ if(busy)return;busy=true;note.textContent="Saving…";render();
+ try{
+  let {data:{session}}=await db.auth.getSession();
+  if(!session){const r=await db.auth.signInAnonymously();if(r.error)throw r.error;session=r.data.session}
+  const {error}=await db.from("ratings").upsert({user_id:session.user.id,project_id:id,score:n},{onConflict:"user_id,project_id"});
+  if(error)throw error;
+  own[id]=n;note.textContent="Rating saved. Tap another star to change it.";
+  await loadStats().catch(()=>{});
+ }catch(e){note.textContent="Your rating was not saved: "+(e.message||"please try again.")}
+ busy=false;render();
+}
+(async()=>{
+ try{
+  db=window.supabase.createClient("https://zfrhkkcytrqbzgpgqcpx.supabase.co","sb_publishable_CtnbQ0fTzmWLCOl4bo1ylg_j4j02Bc4");
+  render();
+  await loadStats();
+  const {data:{session}}=await db.auth.getSession();
+  if(session){const {data}=await db.from("ratings").select("project_id,score");for(const r of data||[])own[r.project_id]=r.score}
+  note.textContent="Tap a star to rate a project.";
+ }catch(e){note.textContent="Ratings could not load: "+(e.message||"check your connection.")}
+ render();
+})();
+</script>
+</body>
+</html>
