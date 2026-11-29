@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lord Cipher Portfolio</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b0a07">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: short intro, then a grid of project cards with public link and rating */
+:root{--bg:#0b0a07;--card:#16130c;--fg:#f6efdc;--mute:#bdb298;--line:#4a3c17;--accent:#e8bd4a;--star:#ffd25e;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding-block:40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2{font-family:"Chakra Petch",sans-serif;line-height:1.2;margin:0}
+h1{font-size:clamp(2rem,8vw,3.2rem)}
+p{margin:0;color:var(--mute)}
+header{display:grid;gap:10px;margin-bottom:28px}
+#note{margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.tag{font-size:12px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.desc{flex:1}
+a{color:var(--accent);font-weight:600}
+.stars{display:flex}
+button{font:inherit;font-size:28px;background:none;border:0;padding:0 4px;color:var(--mute);cursor:pointer}
+button.on{color:var(--star)}
+button:disabled{cursor:default;opacity:.5}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent)}
+.avg{font-size:14px;font-variant-numeric:tabular-nums}
+body{margin:0}
+h1{color:var(--accent)}
+header{border-bottom:1px solid var(--line);padding-bottom:20px}
+article{border-top:3px solid var(--accent)}
+#music{font-size:15px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:8px 18px;justify-self:start}
+#music[aria-pressed="true"]{background:var(--accent);color:var(--bg)}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Lord Cipher</h1>
+<p>My projects in one place. Open one, try it, and rate it from 1 to 5 stars.</p>
+<button type="button" id="music" aria-pressed="false">♪ Play music</button>
+</header>
+<p id="note" role="status">Loading ratings…</p>
+<div class="grid" id="grid"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Edit this list to add your projects. "link" is the public part only (https://...). Leave "" if none.
+const PROJECTS=[
+{id:"blackcipher",name:"BLACKCIPHER MD BOT",tag:"WhatsApp bot",desc:"A WhatsApp bot with pairing codes generated through Telegram.",link:"https://promise-designed-bits-hair.trycloudflare.com"},
+{id:"secret-message",name:"Cipher Secret Messages",tag:"Web tool",desc:"Lock a message with a password, then share the code. Not for highly sensitive information.",link:"https://lordcipher216-ops.github.io/secret.html"}];
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e};
+const note=document.getElementById("note"),views={};
+let db=null,own={},stats={},busy=false;
+for(const p of PROJECTS){
+ const a=el("article");
+ a.append(el("span","tag",p.tag),el("h2","",p.name),el("p","desc",p.desc));
+ if(p.link.startsWith("https://")){const l=el("a","","Open project");l.href=p.link;l.target="_blank";l.rel="noopener";a.append(l)}
+ else a.append(el("p","avg","Public link coming soon"));
+ const s=el("div","stars"),btns=[1,2,3,4,5].map(n=>{const b=el("button","","★");b.type="button";b.disabled=true;b.setAttribute("aria-label",`Rate ${p.name} ${n} out of 5`);b.onclick=()=>rate(p.id,n);s.append(b);return b});
+ const avg=el("p","avg");a.append(s,avg);document.getElementById("grid").append(a);views[p.id]={btns,avg};
+}
+function render(){
+ for(const p of PROJECTS){
+  const w=views[p.id],t=stats[p.id];
+  w.avg.textContent=!stats.loaded?"":t?`${Number(t.average).toFixed(1)} / 5 from ${t.total} rating${Number(t.total)===1?"":"s"}`:"No ratings yet";
+  w.btns.forEach((b,i)=>{b.classList.toggle("on",i<(own[p.id]||0));b.setAttribute("aria-pressed",own[p.id]===i+1);b.disabled=!db||busy});
+ }
+}
+async function loadStats(){
+ const {data,error}=await db.rpc("rating_summary");
+ if(error)throw error;
+ stats={loaded:true};for(const r of data)stats[r.project_id]=r;
+}
+async function rate(id,n){
+ if(busy)return;busy=true;note.textContent="Saving…";render();
+ try{
+  let {data:{session}}=await db.auth.getSession();
+  if(!session){const r=await db.auth.signInAnonymously();if(r.error)throw r.error;session=r.data.session}
+  const {error}=await db.from("ratings").upsert({user_id:session.user.id,project_id:id,score:n},{onConflict:"user_id,project_id"});
+  if(error)throw error;
+  own[id]=n;note.textContent="Rating saved. Tap another star to change it.";
+  await loadStats().catch(()=>{});
+ }catch(e){note.textContent="Your rating was not saved: "+(e.message||"please try again.")}
+ busy=false;render();
+}
+(async()=>{
+ try{
+  db=window.supabase.createClient("https://zfrhkkcytrqbzgpgqcpx.supabase.co","sb_publishable_CtnbQ0fTzmWLCOl4bo1ylg_j4j02Bc4");
+  render();
+  await loadStats();
+  const {data:{session}}=await db.auth.getSession();
+  if(session){const {data}=await db.from("ratings").select("project_id,score");for(const r of data||[])own[r.project_id]=r.score}
+  note.textContent="Tap a star to rate a project.";
+ }catch(e){note.textContent="Ratings could not load: "+(e.message||"check your connection.")}
+ render();
+})();
+</script>
+<script>
+// Soft background music made in the browser, so no audio file is needed.
+(()=>{
+const btn=document.getElementById("music");
+const CHORDS=[[220,261.63,329.63],[174.61,220,261.63],[261.63,329.63,392],[196,246.94,293.66]];
+let ctx,out,timer,next=0,step=0,on=false;
+function tone(freq,at,len,vol){
+ const o=ctx.createOscillator(),g=ctx.createGain();
+ o.type="sine";o.frequency.value=freq;
+ g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(vol,at+Math.min(1,len/3));g.gain.linearRampToValueAtTime(0,at+len);
+ o.connect(g);g.connect(out);o.start(at);o.stop(at+len);
+}
+function schedule(){
+ while(next<ctx.currentTime+1){
+  const c=CHORDS[step++%CHORDS.length];
+  c.forEach(f=>tone(f,next,4.8,.07));
+  tone(c[0]/2,next,4.8,.08);
+  [0,1,2,1].forEach((n,i)=>tone(c[n]*2,next+i,.9,.035));
+  next+=4;
+ }
+}
+function show(){btn.textContent=on?"❚❚ Pause music":"♪ Play music";btn.setAttribute("aria-pressed",on)}
+async function set(play){
+ try{
+  if(!ctx){const A=window.AudioContext||window.webkitAudioContext;ctx=new A();out=ctx.createGain();out.gain.value=.8;out.connect(ctx.destination);next=ctx.currentTime+.1}
+  clearInterval(timer);
+  if(play){await ctx.resume();schedule();timer=setInterval(schedule,250)}else await ctx.suspend();
+  on=play;show();
+ }catch(e){btn.textContent="Music is not available"}
+}
+btn.onclick=()=>set(!on);
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&on)set(false)});
+})();
+</script>
+</body>
+</html>
