@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0a07">
+<title>Cipher Messenger</title>
+<style>
+:root{color-scheme:dark}
+[hidden]{display:none!important}
+body{margin:0;background:#0b0a07;color:#f6efdc;font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 16px}
+section,form{display:grid;gap:10px}
+h1{color:#e8bd4a;margin:0 0 12px;font-size:1.7rem}
+h2{margin:8px 0 0;font-size:1.1rem;color:#e8bd4a}
+p{margin:0;color:#bdb298;overflow-wrap:anywhere}
+a{color:#e8bd4a}
+input,textarea{box-sizing:border-box;width:100%;min-width:0;font:inherit;color:inherit;background:#16130c;border:1px solid #4a3c17;border-radius:10px;padding:12px}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:999px;border:1px solid #e8bd4a;background:none;color:#e8bd4a;cursor:pointer}
+button.main{background:#e8bd4a;color:#0b0a07}
+button:disabled{opacity:.5}
+:focus-visible{outline:2px solid #ffd25e;outline-offset:2px}
+.card{background:#16130c;border:1px solid #4a3c17;border-radius:14px;padding:14px;display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+button.card{text-align:left;border-radius:14px;color:#f6efdc;font-weight:400}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row input{flex:1}
+#log{height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;border:1px solid #4a3c17;border-radius:14px;padding:10px}
+.msg{max-width:80%;padding:8px 12px;border-radius:14px;background:#241f12;align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:#e8bd4a;color:#0b0a07}
+.msg small{display:block;font-size:11px;opacity:.7}
+#status{min-height:1.5em;margin:10px 0}
+</style>
+</head>
+<body>
+<main>
+<p><a href="./">← Portfolio</a></p>
+<h1>🔐 Cipher Messenger</h1>
+<p id="status" role="status">Loading…</p>
+
+<section id="auth" hidden>
+<form id="authForm">
+<input id="email" type="email" placeholder="Email" aria-label="Email" autocomplete="email" required>
+<input id="password" type="password" placeholder="Password (8 or more characters)" aria-label="Password" minlength="8" autocomplete="current-password" required>
+<button class="main" value="in">Sign in</button>
+<button value="up">Create account</button>
+</form>
+<p>Use a new password that you don't use anywhere else, and save it. This version has no password reset.</p>
+</section>
+
+<section id="setup" hidden>
+<h2>Create your Cipher ID</h2>
+<form id="setupForm">
+<input id="cid" placeholder="Cipher ID, e.g. lordcipher" aria-label="Cipher ID" maxlength="21" autocapitalize="none" autocomplete="off" required>
+<input id="dname" placeholder="Display name" aria-label="Display name" maxlength="30" required>
+<input id="bio" placeholder="Short bio (optional)" aria-label="Short bio" maxlength="160">
+<p>Your ID uses 3 to 20 letters, numbers or _. Signed-in users who type it can see your name and bio. You can't change the ID later.</p>
+<button class="main">Save profile</button>
+</form>
+</section>
+
+<section id="home" hidden>
+<div class="card"><strong id="myName"></strong><p id="myId"></p>
+<div class="row"><button type="button" id="copyId">Copy my ID</button><button type="button" class="signout">Sign out</button></div></div>
+<h2>Find someone</h2>
+<form id="searchForm" class="row" style="display:flex">
+<input id="search" placeholder="Enter exact Cipher ID" aria-label="Search Cipher ID" autocapitalize="none" autocomplete="off">
+<button class="main">Search</button>
+</form>
+<div id="found"></div>
+<h2>Your chats</h2>
+<div id="chats" style="display:grid;gap:8px"></div>
+</section>
+
+<section id="chat" hidden>
+<div class="row"><button type="button" id="back">←</button><strong id="peerName"></strong><button type="button" id="block">Block</button></div>
+<div id="log" aria-live="polite"></div>
+<form id="sendForm" class="row" style="display:flex">
+<input id="text" placeholder="Message" aria-label="Message" maxlength="2000" autocomplete="off">
+<button class="main" id="send">Send</button>
+</form>
+</section>
+
+<p style="margin-top:16px"><small>Other users can't read your chats, but this version is not end-to-end encrypted: the site owner can read stored messages. It has not had a security review. Don't send passwords or other sensitive information.</small></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const say=t=>$("status").textContent=t||"";
+const show=id=>{for(const s of ["auth","setup","home","chat"])$(s).hidden=s!==id};
+let db,me=null,peer=null,blocked=false,channel=null,timer=null,lastLog="",epoch=0;
+const must=r=>{if(r.error)throw r.error;return r.data};
+// Disables the form while a request runs, and reports failures.
+async function guard(button,work){if(button)button.disabled=true;try{await work()}catch(e){say(e.message||"Something went wrong. Check your connection.")}if(button)button.disabled=false}
+
+function reset(){epoch++;me=peer=null;lastLog="";clearInterval(timer);if(channel){db.removeChannel(channel);channel=null}for(const i of ["found","chats","log"])$(i).replaceChildren();for(const i of ["text","search","password","cid","dname","bio"])$(i).value=""}
+async function start(){
+ reset();const run=epoch;
+ const {data:{session}}=await db.auth.getSession();
+ if(!session){show("auth");say("");return}
+ const rows=must(await db.from("profiles").select("*").eq("id",session.user.id));
+ if(run!==epoch)return;
+ if(!rows.length){show("setup");say("");return}
+ me=rows[0];$("myName").textContent=me.display_name;$("myId").textContent="@"+me.cipher_id;
+ channel=db.channel("inbox-"+me.id).on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},refresh).subscribe();
+ // Checking every few seconds covers a dropped live connection.
+ timer=setInterval(()=>{if(!document.hidden)refresh()},5000);
+ await goHome();say("");
+}
+function refresh(){if(!me)return;(peer?loadMessages():loadChats()).catch(()=>say("Connection problem. Trying again…"))}
+async function goHome(){peer=null;lastLog="";show("home");await loadChats()}
+async function loadChats(){
+ const run=epoch,mine=me.id;
+ const msgs=must(await db.from("messages").select("*").order("id",{ascending:false}).limit(500));
+ const latest=new Map();for(const m of msgs){const other=m.sender===mine?m.recipient:m.sender;if(!latest.has(other))latest.set(other,m)}
+ const people=latest.size?must(await db.from("profiles").select("*").in("id",[...latest.keys()])):[];
+ if(run!==epoch)return;
+ const nodes=[];
+ for(const [id,m] of latest){
+  const p=people.find(x=>x.id===id);if(!p)continue;
+  const b=el("button","card");b.type="button";
+  b.append(el("strong",null,`${p.display_name} @${p.cipher_id}`),el("span",null,(m.sender===mine?"You: ":"")+m.body.slice(0,60)));
+  b.onclick=()=>guard(b,()=>openChat(p));nodes.push(b);
+ }
+ $("chats").replaceChildren(...(nodes.length?nodes:[el("p",null,"No chats yet. Search for a Cipher ID to start one.")]));
+}
+async function openChat(p){
+ peer=p;lastLog="";$("log").replaceChildren();$("text").value="";say("");
+ $("peerName").textContent=`${p.display_name} @${p.cipher_id}`;show("chat");
+ const rows=must(await db.from("blocks").select("blocked").eq("blocked",p.id));
+ if(peer!==p)return;
+ setBlocked(rows.length>0);await loadMessages();
+}
+function setBlocked(v){blocked=v;$("block").textContent=v?"Unblock":"Block"}
+async function loadMessages(){
+ const p=peer,run=epoch,mine=me.id;
+ const rows=must(await db.from("messages").select("*").or(`and(sender.eq.${mine},recipient.eq.${p.id}),and(sender.eq.${p.id},recipient.eq.${mine})`).order("id",{ascending:false}).limit(200)).reverse();
+ if(run!==epoch||peer!==p)return;
+ const mark=p.id+":"+rows.length+":"+(rows.at(-1)?.id||0);if(mark===lastLog)return;lastLog=mark;
+ $("log").replaceChildren(...(rows.length?rows.map(m=>{
+  const d=el("div",m.sender===mine?"msg me":"msg",m.body);
+  d.append(el("small",null,new Date(m.created_at).toLocaleString([],{dateStyle:"short",timeStyle:"short"})));return d;
+ }):[el("p",null,"Say hello 👋")]));
+ $("log").scrollTop=$("log").scrollHeight;
+}
+
+$("authForm").onsubmit=e=>{
+ e.preventDefault();const signUp=e.submitter?.value==="up",creds={email:$("email").value.trim(),password:$("password").value};
+ guard(e.submitter,async()=>{
+  say("Please wait…");
+  const data=must(signUp?await db.auth.signUp(creds):await db.auth.signInWithPassword(creds));
+  if(!data.session){say("Check that Confirm email is turned off in Supabase.");return}
+  await start();
+ });
+};
+$("setupForm").onsubmit=e=>{
+ e.preventDefault();
+ const cipher_id=$("cid").value.trim().replace(/^@/,"").toLowerCase(),display_name=$("dname").value.trim();
+ if(!/^[a-z0-9_]{3,20}$/.test(cipher_id))return say("Your ID needs 3 to 20 letters, numbers or _.");
+ if(!display_name)return say("Enter a display name.");
+ guard(e.submitter,async()=>{
+  const {error}=await db.from("profiles").insert({cipher_id,display_name,bio:$("bio").value.trim()});
+  if(error){if(error.code==="23505")return say("That ID is taken. Try another.");throw error}
+  await start();
+ });
+};
+$("searchForm").onsubmit=e=>{
+ e.preventDefault();const search=$("search").value.trim();if(!search)return;
+ guard(e.submitter,async()=>{
+  $("found").replaceChildren();say("Searching…");
+  const p=must(await db.rpc("find_profile",{search}))[0];
+  if(!me)return;
+  if(!p)return say("No user has that Cipher ID.");
+  say("");
+  const card=el("div","card");card.append(el("strong",null,p.display_name),el("p",null,"@"+p.cipher_id),el("p",null,p.bio||"No bio yet."));
+  if(p.id===me.id)card.append(el("p",null,"This is you."));
+  else{const b=el("button","main","Message");b.type="button";b.onclick=()=>guard(b,()=>openChat(p));card.append(b)}
+  $("found").replaceChildren(card);
+ });
+};
+$("sendForm").onsubmit=e=>{
+ e.preventDefault();const body=$("text").value.trim(),p=peer;if(!body||!p||$("send").disabled)return;
+ guard($("send"),async()=>{
+  const {error}=await db.from("messages").insert({recipient:p.id,body});
+  if(error)return say(error.code==="42501"?"Message not sent. One of you may have blocked the other.":"Message not sent: "+error.message);
+  say("");if(peer===p){$("text").value="";await loadMessages()}
+ });
+};
+$("block").onclick=()=>{const p=peer;guard($("block"),async()=>{
+ must(blocked?await db.from("blocks").delete().eq("blocked",p.id):await db.from("blocks").insert({blocked:p.id}));
+ if(peer!==p)return;setBlocked(!blocked);say(blocked?"Blocked. Neither of you can send messages in this chat.":"Unblocked.");
+})};
+$("back").onclick=()=>guard(null,async()=>{say("");await goHome()});
+$("copyId").onclick=async()=>{try{await navigator.clipboard.writeText("@"+me.cipher_id);say("ID copied.")}catch(e){say("Your ID is @"+me.cipher_id)}};
+document.querySelector(".signout").onclick=e=>guard(e.target,async()=>{const {error}=await db.auth.signOut({scope:"local"});if(error)throw error;await start()});
+
+guard(null,async()=>{
+ if(!window.supabase)throw new Error("Could not load. Check your internet and refresh.");
+ // A separate storage key keeps messenger sign-in apart from the star ratings.
+ db=window.supabase.createClient("https://zfrhkkcytrqbzgpgqcpx.supabase.co","sb_publishable_CtnbQ0fTzmWLCOl4bo1ylg_j4j02Bc4",{auth:{storageKey:"lc-messenger-auth"}});
+ await start();
+});
+</script>
+</body>
+</html>
